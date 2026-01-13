@@ -1,0 +1,650 @@
+import React, { useState, useEffect } from 'react';
+import { Form, Input, InputNumber, DatePicker, Select, Button, Card, Row, Col, message, Checkbox, Radio } from 'antd';
+import { EditOutlined } from '@ant-design/icons';
+import { useNavigate } from 'react-router-dom';
+import { contractAPI, masterDataAPI, branchOfficeAPI } from '../services/api';
+import dayjs from 'dayjs';
+
+const ContractCreate = () => {
+  const [form] = Form.useForm();
+  const [loading, setLoading] = useState(false);
+  
+  // Master data
+  const [provinces, setProvinces] = useState([]);
+  const [communes, setCommunes] = useState([]);
+  const [villages, setVillages] = useState([]);
+  
+  // Branch office
+  const [branchOffices, setBranchOffices] = useState([]);
+  const [selectedBranchOffice, setSelectedBranchOffice] = useState(null);
+  const [isEditingBranchOffice, setIsEditingBranchOffice] = useState(true);
+  const [hasAuthorization, setHasAuthorization] = useState(false);
+  
+  // Loan info
+  const [loanAmount, setLoanAmount] = useState(0);
+  const [loanTerm, setLoanTerm] = useState(12);
+  const [disbursementDate, setDisbursementDate] = useState(null);
+  const [repaymentPeriod, setRepaymentPeriod] = useState(12);
+  const [finalRepaymentDate, setFinalRepaymentDate] = useState(null);
+  const [amountInWords, setAmountInWords] = useState('');
+  
+  const navigate = useNavigate();
+
+  useEffect(() => {
+    fetchProvinces();
+    fetchBranchOffices();
+  }, []);
+
+  const fetchProvinces = async () => {
+    try {
+      const response = await masterDataAPI.getProvinces();
+      setProvinces(response.data);
+    } catch (error) {
+      message.error('Không thể tải danh sách tỉnh');
+    }
+  };
+
+  const fetchCommunes = async (provinceId) => {
+    try {
+      const response = await masterDataAPI.getCommunes(provinceId);
+      setCommunes(response.data);
+      setVillages([]);
+      form.setFieldsValue({ commune_id: undefined, village_id: undefined });
+    } catch (error) {
+      message.error('Không thể tải danh sách xã');
+    }
+  };
+
+  const fetchVillages = async (communeId) => {
+    try {
+      const response = await masterDataAPI.getVillages(communeId);
+      setVillages(response.data);
+      form.setFieldsValue({ village_id: undefined });
+    } catch (error) {
+      message.error('Không thể tải danh sách thôn');
+    }
+  };
+
+  const fetchBranchOffices = async () => {
+    try {
+      const response = await branchOfficeAPI.list();
+      setBranchOffices(response.data);
+      
+      // If no branch offices, enable editing
+      if (response.data.length === 0) {
+        setIsEditingBranchOffice(true);
+      } else {
+        // If has branch offices, select the first one and disable editing
+        setIsEditingBranchOffice(false);
+        const firstOffice = response.data[0];
+        setSelectedBranchOffice(firstOffice);
+        setHasAuthorization(firstOffice.has_authorization);
+        form.setFieldsValue({
+          branch_office_name: firstOffice.name,
+          branch_office_address: firstOffice.address,
+          branch_office_phone: firstOffice.phone,
+          branch_office_representative_name: firstOffice.representative_name,
+          branch_office_representative_position: firstOffice.representative_position,
+          branch_office_has_authorization: firstOffice.has_authorization,
+          branch_office_authorization_number: firstOffice.authorization_number,
+        });
+      }
+    } catch (error) {
+      message.error('Không thể tải danh sách phòng giao dịch');
+    }
+  };
+
+  const handleBranchOfficeSelect = (value) => {
+    const office = branchOffices.find(o => o.id === value);
+    if (office) {
+      setSelectedBranchOffice(office);
+      setHasAuthorization(office.has_authorization);
+      form.setFieldsValue({
+        branch_office_name: office.name,
+        branch_office_address: office.address,
+        branch_office_phone: office.phone,
+        branch_office_representative_name: office.representative_name,
+        branch_office_representative_position: office.representative_position,
+        branch_office_has_authorization: office.has_authorization,
+        branch_office_authorization_number: office.authorization_number,
+      });
+    }
+  };
+
+  const calculateRepaymentPeriod = (termMonths) => {
+    if (termMonths <= 12) {
+      return termMonths; // Trả một lần
+    } else if (termMonths <= 60) {
+      return 24; // 24 tháng/kỳ
+    } else {
+      return 36; // 36 tháng/kỳ
+    }
+  };
+
+  const handleLoanTermChange = (value) => {
+    setLoanTerm(value);
+    const period = calculateRepaymentPeriod(value);
+    setRepaymentPeriod(period);
+    
+    // Calculate final repayment date
+    if (disbursementDate) {
+      const finalDate = dayjs(disbursementDate).add(value, 'month');
+      setFinalRepaymentDate(finalDate);
+    }
+  };
+
+  const handleDisbursementDateChange = (date) => {
+    setDisbursementDate(date);
+    
+    // Calculate final repayment date
+    if (date && loanTerm) {
+      const finalDate = dayjs(date).add(loanTerm, 'month');
+      setFinalRepaymentDate(finalDate);
+    }
+  };
+
+  const numberToVietnameseWords = (num) => {
+    // Simplified version - you should use the backend service for accurate conversion
+    // This is just for display purposes
+    if (num === 0) return 'Không đồng';
+    
+    const units = ['', 'một', 'hai', 'ba', 'bốn', 'năm', 'sáu', 'bảy', 'tám', 'chín'];
+    const levels = ['', 'nghìn', 'triệu', 'tỷ'];
+    
+    // Simple conversion for millions
+    const millions = Math.floor(num / 1000000);
+    if (millions > 0) {
+      return `${millions} triệu đồng`;
+    }
+    
+    return `${num} đồng`;
+  };
+
+  const handleLoanAmountChange = (value) => {
+    setLoanAmount(value);
+    if (value) {
+      const words = numberToVietnameseWords(value);
+      setAmountInWords(words);
+    } else {
+      setAmountInWords('');
+    }
+  };
+
+  // Auto-fill current address from location
+  useEffect(() => {
+    const provinceId = form.getFieldValue('province_id');
+    const communeId = form.getFieldValue('commune_id');
+    const villageId = form.getFieldValue('village_id');
+
+    if (provinceId && communeId && villageId) {
+      const province = provinces.find(p => p.id === provinceId);
+      const commune = communes.find(c => c.id === communeId);
+      const village = villages.find(v => v.id === villageId);
+
+      if (province && commune && village) {
+        const address = `${village.name}, ${commune.name}, ${province.name}`;
+        form.setFieldsValue({ current_address: address });
+      }
+    }
+  }, [form.getFieldValue('province_id'), form.getFieldValue('commune_id'), form.getFieldValue('village_id'), provinces, communes, villages]);
+
+  const onFinish = async (values) => {
+    setLoading(true);
+    try {
+      // Save branch office if editing
+      if (isEditingBranchOffice) {
+        const branchOfficeData = {
+          name: values.branch_office_name,
+          address: values.branch_office_address,
+          phone: values.branch_office_phone,
+          representative_name: values.branch_office_representative_name,
+          representative_position: values.branch_office_representative_position,
+          has_authorization: values.branch_office_has_authorization || false,
+          authorization_number: values.branch_office_authorization_number || null,
+        };
+        await branchOfficeAPI.create(branchOfficeData);
+      }
+
+      // Prepare contract data
+      const data = {
+        branch_office_info: {
+          name: values.branch_office_name,
+          address: values.branch_office_address,
+          phone: values.branch_office_phone,
+          representative_name: values.branch_office_representative_name,
+          representative_position: values.branch_office_representative_position,
+          has_authorization: values.branch_office_has_authorization || false,
+          authorization_number: values.branch_office_authorization_number || null,
+        },
+        borrower_info: {
+          full_name: values.full_name,
+          id_card_number: values.id_card_number,
+          id_card_type: values.id_card_type,
+          id_card_issue_date: values.id_card_issue_date.format('YYYY-MM-DD'),
+          id_card_issue_place: values.id_card_issue_place,
+          date_of_birth: values.date_of_birth.format('YYYY-MM-DD'),
+          phone: values.phone,
+          current_address: values.current_address,
+        },
+        loan_info: {
+          amount: values.amount,
+          term_months: loanTerm,
+          repayment_period_months: repaymentPeriod,
+          employees_created: values.employees_created,
+          purpose: values.purpose,
+          disbursement_date: values.disbursement_date.format('YYYY-MM-DD'),
+          final_repayment_date: finalRepaymentDate.format('YYYY-MM-DD'),
+        },
+        location_info: {
+          province_id: values.province_id,
+          commune_id: values.commune_id,
+          village_id: values.village_id,
+        },
+      };
+
+      const response = await contractAPI.create(data);
+      message.success('Tạo hợp đồng thành công!');
+      navigate(`/contracts/${response.data.id}`);
+    } catch (error) {
+      console.error('Error creating contract:', error);
+      message.error(error.response?.data?.detail || 'Có lỗi xảy ra khi tạo hợp đồng');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <div style={{ padding: '24px' }}>
+      <Card title="Tạo hợp đồng mới">
+        <Form
+          form={form}
+          layout="vertical"
+          onFinish={onFinish}
+          initialValues={{
+            employees_created: 1,
+          }}
+        >
+          {/* Branch Office Section */}
+          <Card
+            title="Thông tin Phòng giao dịch"
+            style={{ marginBottom: 16 }}
+            extra={
+              branchOffices.length > 0 && (
+                <Button
+                  icon={<EditOutlined />}
+                  onClick={() => setIsEditingBranchOffice(!isEditingBranchOffice)}
+                >
+                  {isEditingBranchOffice ? 'Hủy sửa' : 'Sửa'}
+                </Button>
+              )
+            }
+          >
+            {branchOffices.length >= 2 && !isEditingBranchOffice && (
+              <Form.Item label="Chọn phòng giao dịch đã lưu">
+                <Select
+                  placeholder="Chọn phòng giao dịch"
+                  onChange={handleBranchOfficeSelect}
+                  value={selectedBranchOffice?.id}
+                >
+                  {branchOffices.map(office => (
+                    <Select.Option key={office.id} value={office.id}>
+                      {office.name} - {office.representative_name}
+                    </Select.Option>
+                  ))}
+                </Select>
+              </Form.Item>
+            )}
+
+            <Row gutter={16}>
+              <Col span={12}>
+                <Form.Item
+                  label="Tên Phòng giao dịch"
+                  name="branch_office_name"
+                  rules={[{ required: true, message: 'Vui lòng nhập tên phòng giao dịch' }]}
+                >
+                  <Input disabled={!isEditingBranchOffice && branchOffices.length > 0} />
+                </Form.Item>
+              </Col>
+              <Col span={12}>
+                <Form.Item
+                  label="Địa chỉ PGD"
+                  name="branch_office_address"
+                  rules={[{ required: true, message: 'Vui lòng nhập địa chỉ' }]}
+                >
+                  <Input disabled={!isEditingBranchOffice && branchOffices.length > 0} />
+                </Form.Item>
+              </Col>
+            </Row>
+
+            <Row gutter={16}>
+              <Col span={8}>
+                <Form.Item
+                  label="Điện thoại PGD"
+                  name="branch_office_phone"
+                  rules={[{ required: true, message: 'Vui lòng nhập số điện thoại' }]}
+                >
+                  <Input disabled={!isEditingBranchOffice && branchOffices.length > 0} />
+                </Form.Item>
+              </Col>
+              <Col span={8}>
+                <Form.Item
+                  label="Người đại diện"
+                  name="branch_office_representative_name"
+                  rules={[{ required: true, message: 'Vui lòng nhập tên người đại diện' }]}
+                >
+                  <Input disabled={!isEditingBranchOffice && branchOffices.length > 0} />
+                </Form.Item>
+              </Col>
+              <Col span={8}>
+                <Form.Item
+                  label="Chức vụ"
+                  name="branch_office_representative_position"
+                  rules={[{ required: true, message: 'Vui lòng nhập chức vụ' }]}
+                >
+                  <Input disabled={!isEditingBranchOffice && branchOffices.length > 0} />
+                </Form.Item>
+              </Col>
+            </Row>
+
+            <Row gutter={16}>
+              <Col span={12}>
+                <Form.Item
+                  label="Giấy ủy quyền"
+                  name="branch_office_has_authorization"
+                  valuePropName="checked"
+                >
+                  <Checkbox
+                    disabled={!isEditingBranchOffice && branchOffices.length > 0}
+                    onChange={(e) => setHasAuthorization(e.target.checked)}
+                  >
+                    Có giấy ủy quyền
+                  </Checkbox>
+                </Form.Item>
+              </Col>
+              {hasAuthorization && (
+                <Col span={12}>
+                  <Form.Item
+                    label="Số giấy ủy quyền"
+                    name="branch_office_authorization_number"
+                  >
+                    <Input disabled={!isEditingBranchOffice && branchOffices.length > 0} />
+                  </Form.Item>
+                </Col>
+              )}
+            </Row>
+          </Card>
+
+          {/* Borrower Info Section */}
+          <Card title="Thông tin người vay" style={{ marginBottom: 16 }}>
+            <Row gutter={16}>
+              <Col span={12}>
+                <Form.Item
+                  label="Họ và tên"
+                  name="full_name"
+                  rules={[{ required: true, message: 'Vui lòng nhập họ tên' }]}
+                >
+                  <Input />
+                </Form.Item>
+              </Col>
+              <Col span={12}>
+                <Form.Item
+                  label="Ngày sinh"
+                  name="date_of_birth"
+                  rules={[{ required: true, message: 'Vui lòng chọn ngày sinh' }]}
+                >
+                  <DatePicker style={{ width: '100%' }} format="DD/MM/YYYY" />
+                </Form.Item>
+              </Col>
+            </Row>
+
+            <Row gutter={16}>
+              <Col span={12}>
+                <Form.Item
+                  label="Loại giấy tờ"
+                  name="id_card_type"
+                  rules={[{ required: true, message: 'Vui lòng chọn loại giấy tờ' }]}
+                >
+                  <Radio.Group>
+                    <Radio value="Thẻ căn cước công dân">Thẻ căn cước công dân</Radio>
+                    <Radio value="Thẻ căn cước">Thẻ căn cước</Radio>
+                  </Radio.Group>
+                </Form.Item>
+              </Col>
+              <Col span={12}>
+                <Form.Item
+                  label="Số CMND/CCCD"
+                  name="id_card_number"
+                  rules={[{ required: true, message: 'Vui lòng nhập số CMND/CCCD' }]}
+                >
+                  <Input />
+                </Form.Item>
+              </Col>
+            </Row>
+
+            <Row gutter={16}>
+              <Col span={12}>
+                <Form.Item
+                  label="Ngày cấp"
+                  name="id_card_issue_date"
+                  rules={[{ required: true, message: 'Vui lòng chọn ngày cấp' }]}
+                >
+                  <DatePicker style={{ width: '100%' }} format="DD/MM/YYYY" />
+                </Form.Item>
+              </Col>
+              <Col span={12}>
+                <Form.Item
+                  label="Nơi cấp"
+                  name="id_card_issue_place"
+                  rules={[{ required: true, message: 'Vui lòng nhập nơi cấp' }]}
+                >
+                  <Input />
+                </Form.Item>
+              </Col>
+            </Row>
+
+            <Row gutter={16}>
+              <Col span={12}>
+                <Form.Item
+                  label="Số điện thoại"
+                  name="phone"
+                  rules={[{ required: true, message: 'Vui lòng nhập số điện thoại' }]}
+                >
+                  <Input />
+                </Form.Item>
+              </Col>
+              <Col span={12}>
+                <Form.Item
+                  label="Địa chỉ hiện tại"
+                  name="current_address"
+                  rules={[{ required: true, message: 'Vui lòng nhập địa chỉ' }]}
+                >
+                  <Input />
+                </Form.Item>
+              </Col>
+            </Row>
+          </Card>
+
+          {/* Location Info Section */}
+          <Card title="Thông tin địa điểm" style={{ marginBottom: 16 }}>
+            <Row gutter={16}>
+              <Col span={8}>
+                <Form.Item
+                  label="Tỉnh"
+                  name="province_id"
+                  rules={[{ required: true, message: 'Vui lòng chọn tỉnh' }]}
+                >
+                  <Select
+                    placeholder="Chọn tỉnh"
+                    onChange={fetchCommunes}
+                    showSearch
+                    optionFilterProp="children"
+                  >
+                    {provinces.map(province => (
+                      <Select.Option key={province.id} value={province.id}>
+                        {province.name}
+                      </Select.Option>
+                    ))}
+                  </Select>
+                </Form.Item>
+              </Col>
+              <Col span={8}>
+                <Form.Item
+                  label="Xã"
+                  name="commune_id"
+                  rules={[{ required: true, message: 'Vui lòng chọn xã' }]}
+                >
+                  <Select
+                    placeholder="Chọn xã"
+                    onChange={fetchVillages}
+                    showSearch
+                    optionFilterProp="children"
+                  >
+                    {communes.map(commune => (
+                      <Select.Option key={commune.id} value={commune.id}>
+                        {commune.name}
+                      </Select.Option>
+                    ))}
+                  </Select>
+                </Form.Item>
+              </Col>
+              <Col span={8}>
+                <Form.Item
+                  label="Thôn"
+                  name="village_id"
+                  rules={[{ required: true, message: 'Vui lòng chọn thôn' }]}
+                >
+                  <Select
+                    placeholder="Chọn thôn"
+                    showSearch
+                    optionFilterProp="children"
+                  >
+                    {villages.map(village => (
+                      <Select.Option key={village.id} value={village.id}>
+                        {village.name}
+                      </Select.Option>
+                    ))}
+                  </Select>
+                </Form.Item>
+              </Col>
+            </Row>
+          </Card>
+
+          {/* Loan Info Section */}
+          <Card title="Thông tin khoản vay" style={{ marginBottom: 16 }}>
+            <Row gutter={16}>
+              <Col span={12}>
+                <Form.Item
+                  label="Số tiền vay (VNĐ)"
+                  name="amount"
+                  rules={[{ required: true, message: 'Vui lòng nhập số tiền vay' }]}
+                >
+                  <InputNumber
+                    style={{ width: '100%' }}
+                    formatter={value => `${value}`.replace(/\B(?=(\d{3})+(?!\d))/g, ',')}
+                    parser={value => value.replace(/\$\s?|(,*)/g, '')}
+                    onChange={handleLoanAmountChange}
+                  />
+                </Form.Item>
+              </Col>
+              <Col span={12}>
+                <Form.Item label="Số tiền bằng chữ">
+                  <Input value={amountInWords} disabled />
+                </Form.Item>
+              </Col>
+            </Row>
+
+            <Row gutter={16}>
+              <Col span={8}>
+                <Form.Item
+                  label="Thời hạn cho vay (tháng)"
+                  name="term_months"
+                  rules={[{ required: true, message: 'Vui lòng nhập thời hạn' }]}
+                  initialValue={12}
+                >
+                  <InputNumber
+                    style={{ width: '100%' }}
+                    min={1}
+                    max={120}
+                    onChange={handleLoanTermChange}
+                  />
+                </Form.Item>
+              </Col>
+              <Col span={8}>
+                <Form.Item label="Kỳ hạn trả nợ gốc (tháng/kỳ)">
+                  <InputNumber
+                    style={{ width: '100%' }}
+                    value={repaymentPeriod}
+                    disabled
+                  />
+                </Form.Item>
+              </Col>
+              <Col span={8}>
+                <Form.Item
+                  label="Số người tạo việc làm"
+                  name="employees_created"
+                  rules={[{ required: true, message: 'Vui lòng chọn số người' }]}
+                >
+                  <Select>
+                    {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(n => (
+                      <Select.Option key={n} value={n}>{n}</Select.Option>
+                    ))}
+                  </Select>
+                </Form.Item>
+              </Col>
+            </Row>
+
+            <Row gutter={16}>
+              <Col span={12}>
+                <Form.Item
+                  label="Ngày giải ngân"
+                  name="disbursement_date"
+                  rules={[{ required: true, message: 'Vui lòng chọn ngày giải ngân' }]}
+                >
+                  <DatePicker
+                    style={{ width: '100%' }}
+                    format="DD/MM/YYYY"
+                    onChange={handleDisbursementDateChange}
+                  />
+                </Form.Item>
+              </Col>
+              <Col span={12}>
+                <Form.Item label="Hạn trả nợ cuối cùng">
+                  <DatePicker
+                    style={{ width: '100%' }}
+                    format="DD/MM/YYYY"
+                    value={finalRepaymentDate}
+                    disabled
+                  />
+                </Form.Item>
+              </Col>
+            </Row>
+
+            <Row gutter={16}>
+              <Col span={24}>
+                <Form.Item
+                  label="Mục đích vay"
+                  name="purpose"
+                  rules={[{ required: true, message: 'Vui lòng nhập mục đích vay' }]}
+                >
+                  <Input.TextArea rows={3} />
+                </Form.Item>
+              </Col>
+            </Row>
+          </Card>
+
+          <Form.Item>
+            <Button type="primary" htmlType="submit" loading={loading} size="large">
+              Tạo hợp đồng
+            </Button>
+            <Button style={{ marginLeft: 8 }} onClick={() => navigate('/contracts')}>
+              Hủy
+            </Button>
+          </Form.Item>
+        </Form>
+      </Card>
+    </div>
+  );
+};
+
+export default ContractCreate;
+
